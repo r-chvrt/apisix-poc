@@ -1,212 +1,202 @@
-# POC Apache APISIX – API Gateway (Docker)
+# Apache APISIX – POC GitOps (Standalone & Distributed)
 
-## 🎯 Objectif
+## 🎯 Objectif du projet
 
-Ce document décrit un **POC minimal Apache APISIX** déployé avec **Docker Compose**, incluant :
+Ce repository fournit un **POC Apache APISIX** destiné à évaluer un remplacement de **Kong OSS DB-less**,
+en conservant **le même modèle d’exploitation GitOps** :
 
-- APISIX Gateway
-- etcd
-- APISIX Dashboard
-- Création d’une API (route) exposée
-- Création d’un consumer
-- Authentification par **API Key**
-- Quota / rate‑limit par consumer
-- Tests de performance (backend local vs externe)
+- configuration déclarative versionnée dans Git
+- déploiement via ConfigMap
+- compatible Docker, OpenShift, HPA
+
+Le POC couvre **deux modes de fonctionnement APISIX** :
+- **Standalone (DB-less)** ✅ *mode principal du POC*
+- **Distribué avec etcd** (mode dynamique, option future)
 
 ---
 
-## 🧱 Architecture
+## 🧠 Pourquoi Apache APISIX ?
+
+Apache APISIX est une **API Gateway open-source** performante, basée sur **Nginx + OpenResty**,
+capable de remplacer Kong OSS tout en offrant :
+
+- Authentification (key-auth, basic-auth, OIDC…)
+- Rate limiting / quotas par consumer
+- Routage avancé
+- Très bonnes performances (~1 ms d’overhead)
+- Excellente compatibilité Kubernetes / OpenShift
+
+---
+
+## 🧱 Architecture générale
 
 ```
 Client
   |
   v
-APISIX (9080)
+Reverse Proxy (NGINX / Route OpenShift)
   |
-  +--> Backend local (httpbin)
+  v
+Apache APISIX
   |
-  +--> Backend externe 
+  v
+Backends (LAN / externes)
 ```
 
-APISIX agit comme **reverse proxy + API Gateway**.
-L’overhead mesuré est ~ **1 ms** vers un backend local.
+📌 Voir la documentation détaillée :  
+➡️ **[Architecture](docs/architecture.md)**
 
 ---
 
-## 🚀 Démarrage du POC
+## 🚦 Les deux modes APISIX
+
+### 1️⃣ Mode Standalone (DB-less / GitOps) – ⭐ Recommandé pour ce POC
+
+Mode équivalent au **Kong DB-less**.
+
+**Principe**
+- La configuration APISIX est définie dans un fichier YAML
+- Le fichier est monté via **ConfigMap**
+- Tous les pods APISIX ont **exactement la même configuration**
+- Git est la **source de vérité**
+
+**Avantages**
+- Historisation complète de la configuration
+- Rollback simple via Git
+- Pas de dépendance à etcd 
+- Très proche du fonctionnement Kong actuel
+
+**Contraintes**
+- Pas de modification dynamique à chaud
+- Toute modification implique un rollout (redéploiement)
+
+📘 Documentation dédiée :  
+➡️ **[Mode Standalone (GitOps / DB-less)](docs/standalone.md)**
+
+---
+
+### 2️⃣ Mode Distribué avec etcd (dynamique)
+
+Mode “classique” APISIX pour les environnements dynamiques.
+
+**Principe**
+- APISIX est stateless et scale horizontalement
+- La configuration (routes, consumers, plugins…) est stockée dans **etcd**
+- Les modifications sont appliquées à chaud via :
+  - Admin API
+  - Dashboard
+  - CRDs Kubernetes
+
+**Avantages**
+- Configuration dynamique
+- UI d’administration
+- Adapté aux environnements multi-équipes
+
+**Contraintes**
+- etcd devient un composant critique
+- Risque de dérive si l’admin est utilisée sans GitOps
+- Modèle différent de Kong DB-less
+
+📌 Ce mode n’est **pas le focus du POC**, mais reste une **option d’évolution**.
+
+---
+
+## 📘 Documentation
+
+- 📐 **[Architecture](docs/architecture.md)**  
+  Vue d’ensemble, rôles des composants, flux de requêtes
+
+- 🛠 **[Exploitation](docs/operations.md)**  
+  Démarrage, logs, debug, bonnes pratiques ops
+
+- 📦 **[Mode Standalone (GitOps)](docs/standalone.md)**  
+  Création d’APIs, consumers, quotas en DB-less
+
+---
+
+## 📁 Structure du repository
+
+```text
+.
+├── README.md
+├── docker-compose.yml
+├── apisix_conf/
+│   ├── config.yaml
+│   └── apisix-standalone.yaml
+└── docs/
+    ├── architecture.md
+    ├── operations.md
+    ├── standalone.md
+    └── diagrams/
+        └── apisix-architecture.png
+```
+
+---
+
+## 🚀 Démarrage rapide (Docker)
 
 ```bash
 docker compose up -d
 ```
 
-Ports exposés :
-
-| Service | Port |
-|------|------|
-| APISIX Gateway | 9080 |
-| APISIX Admin API | 9180 |
-| etcd | 2379 |
+Accès :
+- API Gateway : https://api.lab.romain-c.fr
 
 ---
 
-## 🔑 Clé Admin APISIX
+## 🔐 Sécurité (rappel important)
 
-Dans ce POC, la clé Admin est la clé par défaut :
-
-```
-X-API-KEY: edd1c9f034335f136f87ad84b625c8f1
-```
-
-⚠️ **POC uniquement** — en production, restreindre par IP / mTLS.
-
----
-
-## 🌐 Création d’une API (exemple Cloudflare)
-
-### 1️⃣ Créer un upstream HTTPS
-
-```bash
-curl -X PUT http://localhost:9180/apisix/admin/upstreams/200   -H "X-API-KEY: edd1c9f034335f136f87ad84b625c8f1"   -H "Content-Type: application/json"   -d '{
-    "type": "roundrobin",
-    "scheme": "https",
-    "nodes": {
-      "cloudflare.com:443": 1
-    },
-    "pass_host": "node",
-    "keepalive_pool": {
-      "size": 128,
-      "idle_timeout": 60,
-      "requests": 1000
-    }
-  }'
-```
-
-### 2️⃣ Créer une route `/cf`
-
-```bash
-curl -X PUT http://localhost:9180/apisix/admin/routes/200   -H "X-API-KEY: edd1c9f034335f136f87ad84b625c8f1"   -H "Content-Type: application/json"   -d '{
-    "uri": "/cf",
-    "methods": ["GET"],
-    "upstream_id": 200,
-    "plugins": {
-      "proxy-rewrite": {
-        "uri": "/cdn-cgi/trace"
-      }
-    }
-  }'
-```
-
-### 3️⃣ Test
-
-```bash
-curl http://localhost:9080/cf
-```
+- En mode Standalone :
+  - Admin API désactivée
+  - Aucune modification runtime possible
+- En mode etcd :
+  - Admin API **jamais exposée publiquement**
+  - Accès restreint (IP / VPN / mTLS)
 
 ---
 
-## 👤 Création d’un consumer (API Key)
+## 🏁 Conclusion
 
-```bash
-curl -X PUT http://localhost:9180/apisix/admin/consumers/weather-user   -H "X-API-KEY: edd1c9f034335f136f87ad84b625c8f1"   -H "Content-Type: application/json"   -d '{
-    "username": "api-user",
-    "plugins": {
-      "key-auth": {
-        "key": "api-key-123"
-      }
-    }
-  }'
-```
+Ce POC démontre qu’**Apache APISIX peut remplacer Kong OSS**
+tout en conservant :
 
----
+- le modèle DB-less / GitOps
+- l’historisation de la configuration
+- la compatibilité OpenShift + HPA
+- des performances élevées
 
-## 🔐 Sécuriser l’API avec API Key + quota
-
-```bash
-curl -X PATCH http://localhost:9180/apisix/admin/routes/200   -H "X-API-KEY: edd1c9f034335f136f87ad84b625c8f1"   -H "Content-Type: application/json"   -d '{
-    "plugins": {
-      "key-auth": {},
-      "limit-count": {
-        "count": 10,
-        "time_window": 60,
-        "rejected_code": 429,
-        "key_type": "var",
-        "key": "consumer_name"
-      }
-    }
-  }'
-```
-
-### Test avec clé API
-
-```bash
-curl http://localhost:9080/cf   -H "apikey: api-key-123"
-```
-
-Après 10 requêtes / minute → **HTTP 429**.
+👉 La bascule vers un mode dynamique avec etcd reste possible
+ultérieurement **sans refonte complète**.
 
 ---
 
-## ⚡ Benchmark de performance
+## ➡️ Prochaines étapes possibles
 
-### Backend local (référence)
+- Déploiement OpenShift (Deployment / ConfigMap / HPA)
+- Migration automatisée Kong DB-less → APISIX Standalone
+- Étude d’un mode GitOps + etcd (CRDs)
+- Observabilité (Prometheus / Grafana)
 
-```bash
-curl -o /dev/null -sS -w "local=%{time_total}s
-"   http://localhost:9080/bench/get
-```
+## 🔗 Liens & ressources
 
-Résultat typique :
-```
-local=0.001s
-```
+- 🌐 **Site officiel Apache APISIX**  
+  https://apisix.apache.org/
 
-### Backend externe
+- 📦 **GitHub Apache APISIX**  
+  https://github.com/apache/apisix
 
-```bash
-curl -o /dev/null -sS -w "external=%{time_total}s
-"   http://localhost:9080/cf
-```
+- 📦 **GitHub Apache APISIX Docker**  
+  https://github.com/apache/apisix-docker
 
-La latence externe est dominée par :
-- DNS
-- TLS
-- Réseau Internet
+- 📘 **Documentation officielle**  
+  https://apisix.apache.org/docs/apisix/getting-started/README/
 
-👉 **APISIX n’est pas le goulot**.
+- 📘 **Migrate from Kong**
+  
+  https://apisix.apache.org/blog/2021/08/05/kong-to-apisix/
 
----
+- 🐳 **Images Docker APISIX**  
+  https://hub.docker.com/r/apache/apisix
 
-## 📊 Dashboard APISIX
-
-Disponible sur :
-
-```
-http://localhost:9180
-```
-
-Fonctionnalités :
-- Visualisation routes / upstreams / consumers
-- Modification de la config sans curl
-- Utile pour POC & démo
-
----
-
-## ✅ Conclusion
-
-- APISIX remplace efficacement Kong OSS
-- Overhead quasi nul (~1 ms)
-- Auth, quota et routing déclaratifs
-- Compatible Docker, Kubernetes, OpenShift
-- Dashboard disponible
-
----
-
-## 📎 Prochaines étapes possibles
-
-- Déploiement Kubernetes / OpenShift (CRD APISIX)
-- mTLS vers backend
-- Prometheus / Grafana
-- Quotas par service (group)
-- Migration depuis Kong
 
 ---

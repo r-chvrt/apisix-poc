@@ -1,0 +1,34 @@
+routes:
+  - id: 200
+    uri: /cf
+    methods: ["GET"]
+    upstream_id: 200
+    plugins:
+      proxy-rewrite:
+        uri: /cdn-cgi/trace
+      key-auth: {}
+      limit-count:
+        count: 10
+        time_window: 60
+        rejected_code: 429
+        key_type: var
+        key: consumer_name
+
+upstreams:
+  - id: 200
+    type: roundrobin
+    scheme: https
+    pass_host: node
+    nodes:
+      "cloudflare.com:443": 1
+    keepalive_pool:
+      size: 128
+      idle_timeout: 60
+      requests: 1000
+
+consumers:
+  - username: api-user
+    plugins:
+      key-auth:
+        key: api-key-123
+#END

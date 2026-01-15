@@ -1,0 +1,22 @@
+services:
+  apisix:
+    container_name: apisix
+    image: apache/apisix:${APISIX_IMAGE_TAG:-3.14.1-debian}
+    restart: always
+    volumes:
+      - ./apisix_conf/apisix-standalone.yaml:/usr/local/apisix/conf/apisix.yaml:ro
+      - ./apisix_conf/config-standalone.yaml:/usr/local/apisix/conf/config.yaml:ro
+    environment:
+      - APISIX_STAND_ALONE=true
+    ports:
+      - "9180:9180/tcp"
+      - "9080:9080/tcp"
+      - "9093:9091/tcp"
+      - "9443:9443/tcp"
+      - "9092:9092/tcp"
+    networks:
+      apisix:
+
+networks:
+  apisix:
+    driver: bridge
